@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "esn-activity"
+version = "0.1.0"
+description = "Fill in the ESN Activities (activities.esn.org) registration form from an event folder, with Claude working out the fields."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["playwright>=1.40", "pyyaml>=6", "markdown>=3", "openpyxl>=3.1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+esn-activity = "esn_activity.cli:main"
+
+[tool.setuptools]
+packages = ["esn_activity"]
+script-files = ["scripts/activities"]

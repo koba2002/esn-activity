@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Prepare photos for the ESN International Activities website.
+#
+# Run inside a folder containing:
+#   main.<ext>   -> spotlight image, cropped to exactly 1920x460
+#   2+ others    -> gallery images (min 1201x900, max 5 files)
+# Output goes to ./ESN_upload/ (originals are never modified),
+# including alt-texts.txt written by Claude Code (`claude -p`).
+#
+# Usage: activities [-y PERCENT] [-n] [-t]
+#   -y PERCENT  vertical position of the main crop: 0 = top, 50 = center (default), 100 = bottom
+#   -n          don't also put the full main photo in the gallery
+#   -t          skip generating alt-texts
+
+set -euo pipefail
+shopt -s nullglob nocaseglob
+
+MAX_BYTES=$((2 * 1024 * 1024))
+OUT=ESN_upload
+YPOS=50
+MAIN_IN_GALLERY=1
+ALT_TEXTS=1
+
+while getopts "y:nth" opt; do
+    case $opt in
+        y) YPOS=$OPTARG ;;
+        n) MAIN_IN_GALLERY=0 ;;
+        t) ALT_TEXTS=0 ;;
+        *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    esac
+done
+
+command -v magick >/dev/null || { echo "ImageMagick (magick) is not installed." >&2; exit 1; }
+
+# Write $1 -> $2 as JPEG, lowering quality until it fits under 2 MB.
+# Extra args (before quality) are passed to magick as operations.
+save_under_limit() {
+    local src=$1 dst=$2; shift 2
+    local q
+    for q in 90 85 80 75 70 65 60; do
+        magick "$src" -auto-orient "$@" -strip -quality "$q" "$dst"
+        (( $(stat -c %s "$dst") <= MAX_BYTES )) && return 0
+    done
+    echo "  warning: $dst is still over 2 MB at quality 60" >&2
+}
+
+pics=( *.jpg *.jpeg *.png *.heic *.webp )
+main=""
+gallery=()
+for f in "${pics[@]}"; do
+    base=${f%.*}
+    if [[ ${base,,} == main ]]; then main=$f; else gallery+=("$f"); fi
+done
+
+if [[ -z $main ]]; then
+    echo "No picture named 'main' found (e.g. main.jpg)." >&2; exit 1
+fi
+if (( ${#pics[@]} != 3 )); then
+    echo "Expected 3 pictures (main + 2 gallery), found ${#pics[@]}: ${pics[*]}" >&2
+    (( ${#pics[@]} >= 2 )) || exit 1
+    read -rp "Continue anyway? [y/N] " ans
+    [[ ${ans,,} == y* ]] || exit 1
+fi
+total=$(( ${#gallery[@]} + MAIN_IN_GALLERY ))
+if (( total > 5 )); then
+    echo "Gallery would have $total images; the website allows max 5." >&2; exit 1
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT/gallery"
+
+# --- Main: crop to 1920:460 aspect at the chosen vertical position, then scale ---
+read -r w h < <(magick "$main" -auto-orient -format "%w %h\n" info:)
+crop_h=$(( w * 460 / 1920 ))
+if (( crop_h <= h )); then
+    crop_w=$w
+    off_x=0
+    off_y=$(( (h - crop_h) * YPOS / 100 ))
+else  # image is wider than the banner ratio: crop the sides instead
+    crop_h=$h
+    crop_w=$(( h * 1920 / 460 ))
+    off_x=$(( (w - crop_w) / 2 ))
+    off_y=0
+fi
+echo "Main: $main -> $OUT/main_1920x460.jpg"
+save_under_limit "$main" "$OUT/main_1920x460.jpg" \
+    -crop "${crop_w}x${crop_h}+${off_x}+${off_y}" +repage -filter Lanczos -resize '1920x460!'
+
+# --- Gallery: keep as-is, upscaling only if below 1201x900 ---
+(( MAIN_IN_GALLERY )) && gallery=("$main" "${gallery[@]}")
+i=1
+for f in "${gallery[@]}"; do
+    name=$(basename "${f%.*}")
+    dst="$OUT/gallery/gallery_${i}_${name}.jpg"
+    echo "Gallery: $f -> $dst"
+    save_under_limit "$f" "$dst" -filter Lanczos -resize '1201x900^<'
+    i=$((i + 1))
+done
+
+echo
+echo "Result:"
+magick identify -format "  %f  %wx%h  %b\n" "$OUT"/*.jpg "$OUT"/gallery/*.jpg
+# --- Alt-texts via Claude Code (headless) ---
+if (( ALT_TEXTS )); then
+    echo
+    if ! command -v claude >/dev/null; then
+        echo "Claude Code (claude) not found; skipping alt-texts." >&2
+    else
+        echo "Writing alt-texts with Claude..."
+        activity=$(basename "$PWD")
+        files=$(cd "$OUT" && printf "%s\n" main_1920x460.jpg gallery/*.jpg)
+        prompt="You are writing alt-texts for photos of an ESN (Erasmus Student Network) activity called \"$activity\", to be uploaded to the ESN International Activities website.
+Read each of these image files (relative to the current directory) with the Read tool:
+$files
+
+For each image, write one alt-text: a single concise sentence (max ~25 words) describing what is visible for people using screen readers, in the style of: \"Group of international students volunteering in a classroom.\"
+Mention the people, what they are doing, and the setting. Only name a specific place or landmark if it is clearly identifiable (e.g. a readable banner or a famous landmark); otherwise describe it generically. Do not start with \"Image of\" or \"Photo of\".
+
+Output ONLY lines in the exact format:
+<file path>: <alt-text>
+one line per image, in the order listed, nothing else."
+        if (cd "$OUT" && claude -p "$prompt" --allowedTools Read) > "$OUT/alt-texts.txt" 2>/dev/null \
+            && [[ -s $OUT/alt-texts.txt ]]; then
+            cat "$OUT/alt-texts.txt"
+            echo "(saved to $OUT/alt-texts.txt)"
+        else
+            rm -f "$OUT/alt-texts.txt"
+            echo "Could not generate alt-texts (is Claude Code logged in?)." >&2
+        fi
+    fi
+fi
+
+echo
+echo "Check the main crop: if heads/feet are cut off, rerun with e.g. 'activities -y 70' (lower) or '-y 30' (higher)."
