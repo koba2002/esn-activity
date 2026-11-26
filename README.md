@@ -21,7 +21,7 @@ You give it an event folder: the event copy, the participant list and three phot
 
 | Step | Who | What happens |
 |:---:|---|---|
-| 1 | 🤖 **Claude** | Reads the copy and works out every field: title, dates, location, objectives, type, audience, financing, an English description and goal, accessibility and sustainability ratings. It only picks options that exist on the live form. |
+| 1 | 🤖 **AI model** | Reads the copy and works out every field: title, dates, location, objectives, type, audience, financing, an English description and goal, accessibility and sustainability ratings. It only picks options that exist on the live form. |
 | 2 | 👀 **You** | Review the result in `event.yaml`. Accept it, edit it or stop. |
 | 3 | 🖼️ **Photo script** | Crops the spotlight photo to 1920×460, resizes the gallery and writes alt texts. |
 | 4 | 🌐 **Browser** | A real Chromium window (Playwright) fills in the form and uploads the photos with their alt texts. |
@@ -83,7 +83,7 @@ esn-activity fill pub-crawl/
 
 | Command | What it does |
 |---|---|
-| `esn-activity fill <folder>` | The full flow: Claude, review, photos, form |
+| `esn-activity fill <folder>` | The full flow: AI draft, review, photos, form |
 | `esn-activity prepare <folder>` | Only write `event.yaml` |
 | `esn-activity schema` | List every valid option label on the form |
 | `esn-activity config` | Create or show the config file |
@@ -95,14 +95,14 @@ Options for `fill`:
 |---|---|
 | `-v 8` | 8 volunteers took part (otherwise it asks) |
 | `-y` | Don't stop to review `event.yaml` |
-| `--regenerate` | Ask Claude again even if `event.yaml` exists |
+| `--regenerate` | Ask the AI model again even if `event.yaml` exists |
 | `--reuse-images` | Keep the existing `ESN_upload/` folder |
 | `-- -y 70` | Anything after `--` goes to the photo script (here: crop lower) |
 | `--type online-activity` | Use another form (`/add/<type>`), placed before `fill` |
 
 ## How participants are counted
 
-Counting happens **on your machine**. Participant rows are **never sent to Claude**, only the totals.
+Counting happens **on your machine**. Participant rows are **never sent to the AI model**, only the totals.
 
 - 📋 **Jupiter exports:** only the `CONFIRMED` and `APPROVED` sheets are read.
 - 💶 **Paid events:** a yes/no column named like a fee (`Partecipazione`, `Fee`, `Quota`, `Paid`...) decides who took part. The ESN membership fee column is ignored. On free events everyone registered is counted.
@@ -155,11 +155,11 @@ image_command: "activities"       # photo script, run inside the event folder
 > [!IMPORTANT]
 > Participant exports contain personal data. `.gitignore` keeps `*.xlsx`, `*.csv` and photos out of git, but keep your event folders **outside** this repo anyway.
 
-Claude receives only the event copy, your notes, the event record (without owner/responsible names) and the participant totals.
+The AI model receives only the event copy, your notes, the event record (without owner/responsible names) and the participant totals.
 
 ## Roadmap
 
-- [x] Claude works out all fields from the event copy
+- [x] The AI model works out all fields from the event copy
 - [x] Participant counts from Jupiter exports and CSVs
 - [x] Photo upload with alt texts
 - [ ] Tested end to end on the live site
