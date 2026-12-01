@@ -22,3 +22,6 @@ build/
 dist/
 .venv/
 .pytest_cache/
+
+# local notes for Claude Code
+CLAUDE.md
