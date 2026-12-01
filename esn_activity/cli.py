@@ -46,6 +46,9 @@ DEFAULT_CONFIG = {
     "country_code": "IT",              # default country (ISO 2-letter)
     "activity_type": "physical-activity",  # the /add/<type> form to use
     "image_command": "activities",     # photo script, run inside the event folder (see scripts/)
+    "browser": "chrome",               # "chrome": your real Chrome (passes Cloudflare); "playwright": bundled Chromium
+    "cdp_url": "http://127.0.0.1:9222",  # DevTools port of that Chrome
+    "chrome_path": "",                 # only if Chrome isn't found automatically
 }
 
 
@@ -306,18 +309,89 @@ def prepare_images(folder: Path, reuse: bool, extra_args: list[str]) -> dict:
 
 # --------------------------------------------------------------------------- browser
 
+CHROME_PROFILE = APP_DIR / "chrome-profile"
+
+
+def find_chrome() -> str:
+    """Locate the user's normal Google Chrome (or Chromium/Edge/Brave) executable."""
+    if CFG.get("chrome_path"):
+        return CFG["chrome_path"]
+    import shutil
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+                 "brave-browser", "microsoft-edge"):
+        if shutil.which(name):
+            return shutil.which(name)
+    for path in (
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ):
+        if Path(path).exists():
+            return path
+    die(f"Google Chrome not found. Set chrome_path in {CONFIG_FILE}")
+
+
+def cdp_alive(url: str) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{url}/json/version", timeout=2):
+            return True
+    except Exception:
+        return False
+
+
+def start_chrome(open_url: str | None = None) -> None:
+    """Start the user's real Chrome as a normal browser with a dedicated profile.
+
+    It is not driven by Playwright while you log in, so Cloudflare sees a normal
+    browser and a human. The tool attaches to it later through the DevTools port.
+    """
+    url = CFG["cdp_url"]
+    if cdp_alive(url):
+        return
+    port = url.rsplit(":", 1)[-1]
+    CHROME_PROFILE.mkdir(parents=True, exist_ok=True)
+    cmd = [find_chrome(), f"--remote-debugging-port={port}", f"--user-data-dir={CHROME_PROFILE}",
+           "--no-first-run", "--no-default-browser-check"]
+    if open_url:
+        cmd.append(open_url)
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(40):
+        if cdp_alive(url):
+            return
+        time.sleep(0.5)
+    die(f"Chrome started but its DevTools port ({url}) does not answer. Close every window "
+        f"of that Chrome profile and try again.")
+
+
 class Browser:
-    def __init__(self, headless: bool):
+    """A tab in your real Chrome (default), or a Playwright Chromium if browser: playwright."""
+
+    def __init__(self, headless: bool = False):
         APP_DIR.mkdir(parents=True, exist_ok=True)
         self.pw = sync_playwright().start()
-        self.ctx = self.pw.chromium.launch_persistent_context(
-            str(PROFILE_DIR), headless=headless, viewport={"width": 1400, "height": 900}
-        )
-        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        self.mode = CFG.get("browser", "chrome")
+        if self.mode == "playwright":
+            self.ctx = self.pw.chromium.launch_persistent_context(
+                str(PROFILE_DIR), headless=headless, viewport={"width": 1400, "height": 900})
+            self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        else:
+            start_chrome()
+            self.browser = self.pw.chromium.connect_over_cdp(CFG["cdp_url"])
+            self.ctx = self.browser.contexts[0]
+            self.page = self.ctx.new_page()
+            self.page.bring_to_front()
 
     def close(self):
         try:
-            self.ctx.close()
+            if self.mode == "playwright":
+                self.ctx.close()
+            elif not self.page.is_closed():
+                self.page.close()  # only our tab; your Chrome stays open and logged in
+        except Exception:
+            pass
         finally:
             self.pw.stop()
 
@@ -559,7 +633,7 @@ def fill_form(page: Page, ev: dict, counts: dict, images: dict | None, schema: d
 
 def wait_for_save(page: Page) -> None:
     print("\n>>> Everything is filled in. Review the form in the browser and click Save.")
-    print(">>> (Close the browser window to quit without saving.)")
+    print(">>> (Close that tab to quit without saving.)")
     try:
         page.wait_for_url(lambda u: "/add/" not in u, timeout=0)
         page.wait_for_load_state("domcontentloaded")
@@ -734,14 +808,28 @@ def cmd_prepare(args) -> None:
 
 
 def cmd_login(args) -> None:
-    b = Browser(headless=False)
+    if CFG.get("browser", "chrome") != "playwright":
+        start_chrome(f"{BASE}/user/login")
+        print("A Chrome window is open on activities.esn.org.\n"
+              "Pass the Cloudflare check and log in with your ESN account, by hand.\n"
+              "Leave that Chrome open (or reopen it any time with `esn-activity chrome`).")
+        input("Press Enter here once you are logged in... ")
+    b = Browser()
     try:
-        b.page.goto(f"{BASE}/user/login")
-        print("Log in with your ESN account in the browser window (waiting up to 5 minutes)...")
-        b.page.wait_for_selector('a:has-text("Log out")', timeout=300_000)
+        b.page.goto(f"{BASE}/user/login", wait_until="domcontentloaded")
+        if CFG.get("browser", "chrome") == "playwright":
+            print("Log in with your ESN account in the browser window (waiting up to 5 minutes)...")
+            b.page.wait_for_selector('a:has-text("Log out")', timeout=300_000)
+        elif not logged_in(b.page):
+            die("not logged in yet: finish logging in in Chrome, then run `esn-activity login` again")
         print("logged in, session saved.")
     finally:
         b.close()
+
+
+def cmd_chrome(args) -> None:
+    start_chrome(BASE)
+    print(f"Chrome is running with the esn-activity profile ({CFG['cdp_url']}).")
 
 
 CONFIG_TEMPLATE = """# esn-activity configuration
@@ -751,6 +839,8 @@ province: "PG"                  # default province/region code (optional)
 country_code: "IT"              # default country, ISO 2-letter
 activity_type: "physical-activity"
 image_command: "activities"     # photo script run inside the event folder (see scripts/activities)
+browser: "chrome"               # use your real Chrome, so Cloudflare lets you in
+# chrome_path: "/usr/bin/google-chrome"   # only if it isn't found automatically
 """
 
 
@@ -809,6 +899,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("config", help="create/show the config file (section, city, ...)").set_defaults(fn=cmd_config)
     sub.add_parser("login", help="log in once; the browser profile is reused").set_defaults(fn=cmd_login)
+    sub.add_parser("chrome", help="open the Chrome window the tool works in").set_defaults(fn=cmd_chrome)
     sub.add_parser("schema", help="list all option labels from the live form").set_defaults(fn=cmd_schema)
 
     p = sub.add_parser("prepare", help="only generate event.yaml with Claude")

@@ -50,8 +50,10 @@ Then two one-time setup steps:
 
 ```bash
 esn-activity config   # creates ~/.config/esn-activity/config.yaml: set your section and city
-esn-activity login    # a browser opens: log in with your ESN account
+esn-activity login    # your Chrome opens: pass the Cloudflare check and log in by hand
 ```
+
+The tool works inside your **real Google Chrome**, started with its own separate profile. You log in there by hand, and the tool only attaches to that window later to fill in the form. A browser launched by automation gets stuck in an endless Cloudflare check, which is why it works this way. Leave that Chrome window open between runs. If you close it, `esn-activity chrome` reopens it, still logged in.
 
 `pip install .` also puts the photo script `activities` (from `scripts/`) on your PATH.
 
@@ -87,7 +89,8 @@ esn-activity fill pub-crawl/
 | `esn-activity prepare <folder>` | Only write `event.yaml` |
 | `esn-activity schema` | List every valid option label on the form |
 | `esn-activity config` | Create or show the config file |
-| `esn-activity login` | Log in to ESN Activities (session is kept) |
+| `esn-activity login` | Open Chrome and log in to ESN Activities by hand (session is kept) |
+| `esn-activity chrome` | Reopen the Chrome window the tool works in |
 
 Options for `fill`:
 
@@ -142,6 +145,8 @@ province: "PG"                    # default province/region code (optional)
 country_code: "IT"                # ISO 2-letter
 activity_type: "physical-activity"
 image_command: "activities"       # photo script, run inside the event folder
+browser: "chrome"                 # your real Chrome; "playwright" = bundled Chromium (Cloudflare blocks it)
+# chrome_path: "/usr/bin/google-chrome"   # only if Chrome isn't found automatically
 ```
 
 `image_command` can be any script that runs inside the event folder and produces:
@@ -166,6 +171,15 @@ The AI model receives only the event copy, your notes, the event record (without
 - [ ] External organisations and partners (for now it ticks "No")
 - [ ] Pull the copy and participants straight from Jupiter
 - [ ] Optional `--submit` to save automatically
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Cloudflare check loops forever | Make sure `browser: "chrome"` is set in the config, then run `esn-activity login` again |
+| `Google Chrome not found` | Set `chrome_path` in the config |
+| `DevTools port does not answer` | Close every window of the esn-activity Chrome profile, then run `esn-activity chrome` |
+| `form not found: you are probably logged out` | Log in again in that Chrome window |
 
 ## Development
 
